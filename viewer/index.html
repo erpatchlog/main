@@ -265,6 +265,8 @@ function lineScore(line) {
   const label = line.slice(0, i);
   if (AMBIGUOUS.test(label)) return 'adjust';
   let lowerBetter = LOWER_BETTER.test(label) && !/감소|감속/.test(label);
+  // '요구 중첩 5 → 4', '크레딧 15 당 1 → 10 당 1'처럼 조건·기준값이 낮아질수록 유리한 항목
+  if (/요구|하기 위한|\d\s*당\s*\d/.test(label)) lowerBetter = true;
   // 발동 조건: '체력 60% 이상' → '70% 이상'은 조건이 까다로워지므로 너프, '이하/미만'은 반대
   if (/발동 조건/.test(label)) {
     if (/이상/.test(label)) lowerBetter = true;
@@ -295,10 +297,22 @@ function markLines(list) {
 // ---------------- 실험체 ----------------
 function parseChars(sections) {
   const list = [];
+  list.skillSecs = [];   // 실험체 섹션 안에 섞여 있는 '아이템 스킬' 블록 → 아이템 탭으로 보냄
   for (const sec of sections) {
-    let cur = null;
+    let cur = null, mode = 'char', skill = null;
     for (const n of sec.nodes) {
       if (isEmpty(n)) continue;
+      if (/^H[1-4]$/.test(n.tagName)) {
+        const t = clean(n.textContent);
+        if (/모드 보정/.test(t)) { mode = 'skip'; cur = null; continue; }   // 럼블 아웃 등 모드 보정은 제외
+        if (t === '아이템 스킬') { mode = 'skill'; cur = null; skill = { title: '아이템 스킬', nodes: [] }; list.skillSecs.push(skill); continue; }
+        mode = 'char';
+      }
+      if (mode === 'skip') continue;
+      if (mode === 'skill') {
+        if (n.tagName === 'P' && boldOnly(n)) mode = 'char';
+        else { skill.nodes.push(n); continue; }
+      }
       if (boldOnly(n)) {
         const name = clean(n.textContent);
         cur = { name, info: findChar(name), desc: [], lists: [] };
@@ -362,7 +376,8 @@ function parsePatch(p) {
     else if (ITEM_SECTIONS.includes(s.title)) itemSecs.push(s);
     else if (s.nodes.some(n => !isEmpty(n))) updSecs.push(s);
   }
-  return { chars: parseChars(charSecs), items: parseItems(itemSecs), updates: updSecs };
+  const chars = parseChars(charSecs);
+  return { chars, items: parseItems([...itemSecs, ...chars.skillSecs]), updates: updSecs };
 }
 
 // ---------------- 화면 ----------------
