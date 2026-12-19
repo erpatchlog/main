@@ -113,6 +113,9 @@
   .hist-entry h4 { margin: 0 0 6px; font-size: 14px; }
   .hist-entry h4 .date { color: var(--dim); font-weight: 400; font-size: 12px; margin-left: 8px; }
   .legend span { margin-right: 12px; }
+  .seasonbar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 14px; }
+  .schip { background: var(--panel2); color: var(--dim); border: 1px solid var(--line); border-radius: 16px; padding: 4px 14px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .schip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .hint { color: var(--dim); font-size: 13px; margin: -4px 0 14px; }
   .hint a, footer a { color: var(--dim); }
   footer { max-width: 1100px; margin: 0 auto; padding: 18px 16px 40px; border-top: 1px solid var(--line); color: var(--dim); font-size: 12px; line-height: 1.8; }
@@ -467,17 +470,38 @@ function bindGrid(list, type) {
 
 // ---------------- 실험체별 이력 (수집된 모든 패치, 최신순) ----------------
 let HIST = null;
+
+// 시즌 = 패치 버전의 앞자리 (예: '13.2a 핫픽스' → 13). 날짜(2026.12.10)와 헷갈리지 않도록 숫자·점 뒤는 제외
+function seasonOf(p) {
+  const m = p.title.match(/(?:^|[^\d.])(\d{1,2})\.\d+[a-z]?(?=\s|$)/);
+  return m ? m[1] : '기타';
+}
+const SEASONS = [...new Set(PATCHES.map(seasonOf))];   // PATCHES 가 최신순이라 최신 시즌이 먼저
+// 선택된 시즌 (null = 전체를 합쳐서 보기), 선택한 실험체
+let histSeasons = null, histSel = null;
+try {
+  const s = JSON.parse(localStorage.getItem('er-hist') || 'null');
+  if (s && Array.isArray(s.seasons) && SEASONS.includes(s.seasons[0])) histSeasons = new Set([s.seasons[0]]);
+} catch (e) {}
+function saveHist() {
+  try { localStorage.setItem('er-hist', JSON.stringify({ seasons: histSeasons ? [...histSeasons] : null })); } catch (e) {}
+}
+const histEntries = h => histSeasons ? h.entries.filter(e => histSeasons.has(e.season)) : h.entries;
+const histScope = () => histSeasons ? SEASONS.filter(s => histSeasons.has(s)).map(s => s === '기타' ? s : `시즌 ${s}`).join(' + ') : '전체';
+const histPatchCount = () => PATCHES.filter(p => !histSeasons || histSeasons.has(seasonOf(p))).length;
+
 function getHist() {
   if (HIST) return HIST;
   const map = new Map();
   for (const p of PATCHES) {   // PATCHES 는 최신 패치가 먼저
     if (!p.parsed) p.parsed = parsePatch(p);
+    const season = seasonOf(p);
     for (const c of p.parsed.chars) {
       const name = c.info ? c.info.name : c.name;
       const key = norm(name);
       let h = map.get(key);
       if (!h) { h = { name, info: c.info, entries: [] }; map.set(key, h); }
-      h.entries.push({ patch: p, ch: c });
+      h.entries.push({ patch: p, ch: c, season });
     }
   }
   const known = new Set(GD.characters.map(c => norm(c.name)));
@@ -486,45 +510,76 @@ function getHist() {
   return HIST;
 }
 
+function seasonBarHtml() {
+  if (SEASONS.length < 2) return '';   // 시즌이 하나뿐이면 선택할 필요 없음
+  const chip = (key, label, on) => `<button class="schip${on ? ' on' : ''}" data-season="${esc(key)}">${esc(label)}</button>`;
+  return `<div class="seasonbar">
+    ${chip('', '전체 합쳐서', !histSeasons)}
+    ${SEASONS.map(s => chip(s, s === '기타' ? s : `시즌 ${s}`, !!histSeasons && histSeasons.has(s))).join('')}
+  </div>`;
+}
+
 function renderHist() {
   const list = getHist();
-  const n = list.filter(h => h.entries.length).length;
+  const n = list.filter(h => histEntries(h).length).length;
   document.querySelectorAll('#tabs button span')[3].textContent = n || '';
   if (!list.length) return '<p class="empty">실험체 정보가 없습니다.</p>';
-  return `<p class="hint">초상화를 클릭하면 수집된 최근 ${PATCHES.length}개 패치의 변경 내역이 최신순으로 아래에 표시됩니다. 흐린 실험체는 변경 내역이 없습니다. · 이미지 출처: <a href="https://dak.gg/er" target="_blank" rel="noopener">DAK.GG</a></p>
+  return `${seasonBarHtml()}<p class="hint">초상화를 클릭하면 선택한 범위(${esc(histScope())}, ${histPatchCount()}개 패치)의 변경 내역이 최신순으로 아래에 표시됩니다. 흐린 실험체는 변경 내역이 없습니다. · 이미지 출처: <a href="https://dak.gg/er" target="_blank" rel="noopener">DAK.GG</a></p>
     <p class="hint legend">초상화 아래 색: 가장 최근 변경이 <span style="color:var(--buff)">■ 버프</span><span style="color:var(--nerf)">■ 너프</span><span style="color:var(--adjust)">■ 조정</span></p>
-    <section class="histbox"><div class="grid">${list.map((h, i) => iconHtml(h, 'char', i, h.entries.length ? ` k-${h.entries[0].ch.kind}` : ' dim')).join('')}</div>
+    <section class="histbox"><div class="grid">${list.map((h, i) => { const e = histEntries(h); return iconHtml(h, 'char', i, e.length ? ` k-${e[0].ch.kind}` : ' dim'); }).join('')}</div>
     <div class="detail" hidden style="margin-top:14px"></div></section>`;
 }
 
-function histDetail(h) {
-  const head = `<h3>${esc(h.name)}<small>변경 ${h.entries.length}회</small></h3>`;
-  if (!h.entries.length) return head + `<p class="desc">수집된 ${PATCHES.length}개 패치에는 변경 내역이 없습니다.</p>`;
-  return head + h.entries.map(({ patch, ch }) => `<div class="hist-entry">
+function entryHtml({ patch, ch }) {
+  return `<div class="hist-entry">
     <h4>${esc(patch.title)}<span class="date">${esc(patch.date.slice(0, 10))}</span><span class="badge ${ch.kind}">${KIND[ch.kind]}</span></h4>
-    ${ch.desc.map(d => `<p class="desc">${esc(d)}</p>`).join('')}${ch.lists.map(l => l.outerHTML).join('')}</div>`).join('');
+    ${ch.desc.map(d => `<p class="desc">${esc(d)}</p>`).join('')}${ch.lists.map(l => l.outerHTML).join('')}</div>`;
+}
+
+function histDetail(h) {
+  const ents = histEntries(h);
+  const head = `<h3>${esc(h.name)}<small>${esc(histScope())} · 변경 ${ents.length}회</small></h3>`;
+  if (!ents.length) return head + `<p class="desc">선택한 범위(${histPatchCount()}개 패치)에는 변경 내역이 없습니다.</p>`;
+  return head + ents.map(entryHtml).join('');
 }
 
 function bindHist() {
   const main = $('#main'), list = getHist(), box = $('.detail', main);
+  const select = btn => {
+    btn.classList.add('selected');
+    box.innerHTML = histDetail(list[+btn.dataset.idx]);
+    box.hidden = false;
+  };
+  // 시즌을 바꿔도 보고 있던 실험체는 유지
+  if (histSel) { const b = [...main.querySelectorAll('.icon')].find(x => list[+x.dataset.idx].name === histSel); if (b) select(b); }
   main.addEventListener('click', ev => {
+    const sb = ev.target.closest('.schip');
+    if (sb) {
+      const s = sb.dataset.season;
+      histSeasons = s ? new Set([s]) : null;   // 시즌 하나만 선택, '전체 합쳐서'는 null
+      saveHist();
+      if (window.amplitude) amplitude.track('History Season Changed', { scope: histScope() });
+      render();
+      return;
+    }
     const btn = ev.target.closest('.icon');
     if (!btn) return;
     const h = list[+btn.dataset.idx];
+    const ents = histEntries(h);
     if (window.amplitude) amplitude.track('History Character Clicked', {
-      name: h.name, changes: h.entries.length, kind: h.entries.length ? h.entries[0].ch.kind : 'none',
-      position: +btn.dataset.idx + 1,
-      in_latest: !!h.entries.length && h.entries[0].patch === PATCHES[0],
-      grid_total: list.length, grid_changed: list.filter(x => x.entries.length).length,
-      grid_latest: list.filter(x => x.entries.length && x.entries[0].patch === PATCHES[0]).length
+      name: h.name, changes: ents.length, kind: ents.length ? ents[0].ch.kind : 'none',
+      position: +btn.dataset.idx + 1, season_scope: histScope(),
+      in_latest: !!ents.length && ents[0].patch === PATCHES[0],
+      grid_total: list.length, grid_changed: list.filter(x => histEntries(x).length).length,
+      grid_latest: list.filter(x => { const e = histEntries(x); return e.length && e[0].patch === PATCHES[0]; }).length
     });
     const was = btn.classList.contains('selected');
     main.querySelectorAll('.icon.selected').forEach(b => b.classList.remove('selected'));
     box.hidden = true; box.innerHTML = '';
+    histSel = null;
     if (was) return;
-    btn.classList.add('selected');
-    box.innerHTML = histDetail(list[+btn.dataset.idx]);
-    box.hidden = false;
+    histSel = h.name;
+    select(btn);
     box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   });
 }
