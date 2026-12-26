@@ -6,6 +6,7 @@ $CouponJs     = Join-Path $DataDir 'coupons.js'
 $CouponManual = Join-Path $AppDir 'coupons.manual.json'
 $NewsApi      = 'https://playeternalreturn.com/api/v1/posts/news?hl=ko-KR&page='
 $Kst          = [TimeSpan]::FromHours(9)
+$MaintHour    = 11   # 정기 점검 시작 시각 (공식 점검 안내 기준 11:00 ~ 15:00)
 
 # HTML 을 줄 단위 글자로
 function ConvertTo-Lines([string]$html) {
@@ -26,7 +27,7 @@ function Get-CouponEnd([string]$period, [DateTimeOffset]$posted) {
     $m = $Matches
     $year = if ($m[1]) { [int]$m[1] } else { $posted.Year }
     if ($m[4]) { $h = [int]$m[4]; $min = [int]$m[5] }
-    elseif ($s -match '점검\s*전') { $h = 0; $min = 0 }
+    elseif ($s -match '점검\s*전') { $h = $MaintHour; $min = 0 }
     else { $h = 23; $min = 59 }
     try { $end = [DateTimeOffset]::new($year, [int]$m[2], [int]$m[3], $h, $min, 0, $Kst) } catch { return $null }
     if (-not $m[1] -and $end -lt $posted) { $end = $end.AddYears(1) }   # 연도가 없고 해를 넘기는 경우
@@ -84,6 +85,11 @@ function Update-Coupons {
         $j = $oldJson | ConvertFrom-Json
         foreach ($id in $j.scanned) { [void]$scanned.Add([int]$id) }
         foreach ($c in $j.coupons) {
+            # '점검 전'까지인 쿠폰은 저장된 날짜의 점검 시작 시각으로 맞춤
+            if ($c -and ([string]$c.period -split '[~∼～]')[-1] -match '점검\s*전') {
+                $day = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$c.end).ToOffset($Kst).Date
+                $c.end = [DateTimeOffset]::new($day.AddHours($MaintHour), $Kst).ToUnixTimeMilliseconds()
+            }
             if ($c) { [void]$found.Add(@{ code = [string]$c.code; name = [string]$c.name; reward = [string]$c.reward; period = [string]$c.period; end = [long]$c.end; post = [int]$c.post }) }
         }
     }
