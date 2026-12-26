@@ -110,13 +110,19 @@ if ($changed -or $S.gamedataDate -ne $origGameDate -or -not (Test-Path $PatchesJ
     Write-Utf8 $PatchesJs ('window.ER_PATCHES = ' + (ConvertTo-Json -InputObject @($S.patches) -Depth 5 -Compress) + ';')
 }
 
-# viewer\index.html 의 데이터 <script src> 두 줄을 내용으로 바꿔 넣은 단독 파일
+# 쿠폰 수집 (data\coupons.js)
+. (Join-Path $AppDir 'coupons.ps1')
+Write-CouponJs
+
+# viewer\index.html 의 데이터 <script src> 세 줄을 내용으로 바꿔 넣은 단독 파일
 $t  = [IO.File]::ReadAllText($Viewer, [Text.Encoding]::UTF8)
 $gd = ([IO.File]::ReadAllText($GameJs, [Text.Encoding]::UTF8)).Replace('</', '<\/')
 $pt = ([IO.File]::ReadAllText($PatchesJs, [Text.Encoding]::UTF8)).Replace('</', '<\/')
+$cp = ([IO.File]::ReadAllText($CouponJs, [Text.Encoding]::UTF8)).Replace('</', '<\/')
 $a1 = '<script src="../data/gamedata.js"></script>'
 $b1 = '<script src="../data/patches.js"></script>'
-if ($t.IndexOf($a1) -lt 0 -or $t.IndexOf($b1) -lt 0) { throw 'viewer\index.html 에서 데이터 script 태그를 찾을 수 없습니다.' }
-Write-Utf8 $Standalone ($t.Replace($a1, "<script>`n$gd`n</script>").Replace($b1, "<script>`n$pt`n</script>"))
+$c1 = '<script src="../data/coupons.js"></script>'
+if ($t.IndexOf($a1) -lt 0 -or $t.IndexOf($b1) -lt 0 -or $t.IndexOf($c1) -lt 0) { throw 'viewer\index.html 에서 데이터 script 태그를 찾을 수 없습니다.' }
+Write-Utf8 $Standalone ($t.Replace($a1, "<script>`n$gd`n</script>").Replace($b1, "<script>`n$pt`n</script>").Replace($c1, "<script>`n$cp`n</script>"))
 
 Write-Host ("완료: 글 {0}개, 변경 {1}" -f $S.patches.Count, $changed)

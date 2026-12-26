@@ -113,6 +113,15 @@
   .hist-entry h4 { margin: 0 0 6px; font-size: 14px; }
   .hist-entry h4 .date { color: var(--dim); font-weight: 400; font-size: 12px; margin-left: 8px; }
   .legend span { margin-right: 12px; }
+  .cp-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .cp-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .cp-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; font-weight: 700; }
+  .cp-day { flex: none; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--buff); color: #111; }
+  .cp-day.soon { background: var(--adjust); }
+  .cp-code { display: flex; gap: 8px; align-items: center; background: var(--panel2); border: 1px dashed var(--line); border-radius: 8px; padding: 8px 8px 8px 12px; }
+  .cp-code code { flex: 1; font: 700 17px Consolas, monospace; word-break: break-all; }
+  .cp-code button { flex: none; background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .cp-meta { color: var(--dim); font-size: 13px; }
   .seasonbar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 14px; }
   .schip { background: var(--panel2); color: var(--dim); border: 1px solid var(--line); border-radius: 16px; padding: 4px 14px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
   .schip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -140,6 +149,7 @@
     <button data-tab="chars">실험체<span></span></button>
     <button data-tab="items">아이템<span></span></button>
     <button data-tab="hist">실험체별 이력<span></span></button>
+    <button data-tab="coupon">쿠폰<span></span></button>
   </nav>
 </header>
 <main id="main">
@@ -158,6 +168,7 @@
 
 <script src="../data/gamedata.js"></script>
 <script src="../data/patches.js"></script>
+<script src="../data/coupons.js"></script>
 <script>
 const GD = window.ER_GAMEDATA || { characters: [], items: [] };
 const PATCHES = (window.ER_PATCHES || []).slice().sort((a, b) => b.id - a.id);
@@ -580,9 +591,56 @@ function bindHist() {
   });
 }
 
+// ---------------- 쿠폰 ----------------
+const couponEnd = c => c.end ? new Date(c.end).getTime() : Infinity;
+// 만료된 쿠폰은 제외. 무기한(신규 플레이어)을 맨 위에, 나머지는 만료가 빠른 순
+const liveCoupons = () => (window.ER_COUPONS || []).filter(c => couponEnd(c) > Date.now())
+  .sort((a, b) => (a.end ? couponEnd(a) : 0) - (b.end ? couponEnd(b) : 0));
+
+function couponHtml(c) {
+  const days = Math.floor((couponEnd(c) - Date.now()) / 864e5);
+  const badge = !c.end ? '<span class="cp-day">무기한</span>' : `<span class="cp-day${days <= 7 ? ' soon' : ''}">${days ? 'D-' + days : '오늘 마감'}</span>`;
+  const link = c.post ? `<br><a href="https://playeternalreturn.com/posts/news/${+c.post}" target="_blank" rel="noopener">원문 보기 ↗</a>` : '';
+  return `<article class="cp-card">
+    <div class="cp-top"><span>${esc(c.name || '쿠폰')}</span>${badge}</div>
+    <div class="cp-code"><code>${esc(c.code)}</code><button data-code="${esc(c.code)}">복사</button></div>
+    ${c.reward ? `<div>${esc(c.reward)}</div>` : ''}
+    <div class="cp-meta">사용 기간: ${esc(c.end ? c.period || '원문에서 확인' : '제한 없음')}${link}</div>
+  </article>`;
+}
+
+function renderCoupons() {
+  const list = liveCoupons();
+  return `<p class="hint">입력 위치: 게임 안 [옵션] → [서비스] → [쿠폰] · 1계정 1회 · 기간은 한국 시간이며, 공식 소식에서 자동으로 모은 것이라 정확한 내용은 원문을 확인해 주세요.</p>` +
+    (list.length ? `<div class="cp-list">${list.map(couponHtml).join('')}</div>` : '<p class="empty">지금 쓸 수 있는 쿠폰이 없습니다.</p>');
+}
+
+// 파일로 열면 navigator.clipboard 가 막힐 수 있어 임시 입력칸 복사를 먼저 시도
+async function copyText(text) {
+  const t = document.createElement('textarea');
+  t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+  document.body.appendChild(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  t.remove();
+  if (ok) return true;
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { return false; }
+}
+
+function bindCoupons() {
+  $('#main').addEventListener('click', async ev => {
+    const b = ev.target.closest('button[data-code]');
+    if (!b) return;
+    if (window.amplitude) amplitude.track('Coupon Copied', { code: b.dataset.code });
+    if (await copyText(b.dataset.code)) b.textContent = '복사됨';
+    else { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = 'Ctrl+C 누르기'; }
+    setTimeout(() => b.textContent = '복사', 1500);
+  });
+}
+
 function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  $('#patchSel').hidden = $('#orig').hidden = tab === 'hist';   // 이력 탭은 모든 패치를 대상으로 함
+  $('#patchSel').hidden = $('#orig').hidden = tab === 'hist' || tab === 'coupon';   // 이력 탭은 모든 패치를 대상으로 함
   const old = $('#main'), main = old.cloneNode(false);   // 이전 클릭 리스너 제거
   old.replaceWith(main);
   if (!current) {
@@ -601,6 +659,7 @@ function render() {
   if (tab === 'chars') { main.innerHTML = renderGrid(d.chars, 'char', '실험체'); bindGrid(d.chars, 'char'); }
   if (tab === 'items') { main.innerHTML = renderGrid(d.items, 'item', '아이템'); bindGrid(d.items, 'item'); }
   if (tab === 'hist') { main.innerHTML = renderHist(); bindHist(); }
+  if (tab === 'coupon') { main.innerHTML = renderCoupons(); bindCoupons(); }
 }
 
 function selectPatch(id) {
@@ -626,6 +685,7 @@ $('#tabs').addEventListener('click', ev => {
   try { localStorage.setItem('er-tab', tab); } catch (e) {}
   render();
 });
+document.querySelectorAll('#tabs button span')[4].textContent = liveCoupons().length || '';
 selectPatch(PATCHES.length ? PATCHES[0].id : 0);
 </script>
 </body>

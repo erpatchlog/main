@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['viewer/**', 'collect.ps1', '.github/workflows/update.yml']
+    paths: ['viewer/**', 'collect.ps1', 'coupons.ps1', 'coupons.manual.json', '.github/workflows/update.yml']
 
 permissions:
   contents: write
